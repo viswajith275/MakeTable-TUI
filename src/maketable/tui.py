@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import os
 from pathlib import Path
 import textwrap
 import threading
@@ -20,8 +21,8 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.notifications import Notify
-from textual.widgets._toast import ToastHolder, ToastRack
+from textual.widgets._toast import Toast, ToastHolder, ToastRack
+
 from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
@@ -41,9 +42,9 @@ from textual.widgets import (
 
 from .models import (
     ClassInput,
-    DaySlot,
     GeneratedResponse,
     Level,
+    MAX_SLOTS_PER_DAY,
     ProjectInput,
     RoomConstraints,
     RoomInput,
@@ -53,7 +54,6 @@ from .models import (
     TeacherAssignmentInput,
     TeacherConstraints,
     TeacherInput,
-    TimeTableEntryOutput,
     TimeTableGenerationInput,
     WeekDay,
     class_weekly_requirements,
@@ -96,9 +96,7 @@ ENTITY_TABS = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Modals & Forms
-# ---------------------------------------------------------------------------
+# -- Modals & Forms --
 
 
 @dataclass
@@ -111,6 +109,17 @@ class Field:
     required: bool = True
     help: str = ""
     prompt: str = ""
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Replace a file atomically so a crash cannot leave a truncated project."""
+    target = path.resolve()
+    temp = target.with_name(f".{target.name}.tmp")
+    try:
+        temp.write_text(text, encoding="utf-8")
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def format_error(error: BaseException) -> str:
@@ -401,9 +410,7 @@ class HelpScreen(ModalScreen[None]):
         self.dismiss(None)
 
 
-# ---------------------------------------------------------------------------
-# Panes & Layout
-# ---------------------------------------------------------------------------
+# -- Panes & Layout --
 
 
 class SafeDataTable(DataTable):
@@ -557,9 +564,7 @@ class TimetablePane(Vertical):
         yield violations
 
 
-# ---------------------------------------------------------------------------
-# Main App
-# ---------------------------------------------------------------------------
+# -- Main App --
 
 
 class TimetableApp(App):
@@ -699,16 +704,7 @@ class TimetableApp(App):
 
     # -- loading and saving -------------------------------------------------
 
-    def _on_notify(self, event: Notify) -> None:
-        """Keep at most one active toast and prune stale ToastHolders."""
-        self._notifications.clear()
-        try:
-            rack = self.screen.get_child_by_type(ToastRack)
-            for holder in list(rack.query(ToastHolder)):
-                holder.remove()
-        except Exception:
-            pass
-        super()._on_notify(event)
+
 
     def _load_path(self, path: Path, *, announce: bool = True) -> bool:
         path = path.expanduser()
@@ -744,7 +740,7 @@ class TimetableApp(App):
         if not self._validate_data():
             return
         try:
-            path.write_text(self.data.model_dump_json(indent=2), encoding="utf-8")
+            atomic_write_text(path, self.data.model_dump_json(indent=2))
         except OSError as error:
             self.notify(f"Could not save: {error}", severity="error")
             return
@@ -1532,8 +1528,8 @@ class TimetableApp(App):
             if not vals.get("days"):
                 return "At least one day must be selected."
             slots = vals.get("slots", 0)
-            if slots < 1 or slots > 24:
-                return "Slots per day must be between 1 and 24."
+            if slots < 1 or slots > MAX_SLOTS_PER_DAY:
+                return f"Slots per day must be between 1 and {MAX_SLOTS_PER_DAY}."
             try:
                 candidate = build_project(vals)
                 snapshot = self.data.model_copy(deep=True)
@@ -1943,7 +1939,7 @@ class TimetableApp(App):
         if not path.suffix:
             path = path.with_suffix(".csv")
         try:
-            path.write_text(self.response.to_csv(), encoding="utf-8")
+            atomic_write_text(path, self.response.to_csv())
             self.notify(f"Exported CSV to {path}", timeout=4)
         except OSError as err:
             self.notify(f"Could not export CSV: {err}", severity="error")
@@ -1962,7 +1958,7 @@ class TimetableApp(App):
         if not path.suffix:
             path = path.with_suffix(".json")
         try:
-            path.write_text(self.response.model_dump_json(indent=2), encoding="utf-8")
+            atomic_write_text(path, self.response.model_dump_json(indent=2))
             self.notify(f"Exported JSON to {path}", timeout=4)
         except OSError as err:
             self.notify(f"Could not export JSON: {err}", severity="error")
@@ -2316,6 +2312,34 @@ class TimetableApp(App):
             )
 
         self.query_one("#tt-summary", Static).update(summary)
+
+    def _prune_empty_toast_holders(self) -> None:
+        for screen in self.screen_stack:
+            try:
+                rack = screen.get_child_by_type(ToastRack)
+                for holder in list(rack.query(ToastHolder)):
+                    if not list(holder.query(Toast)):
+                        holder.remove()
+            except Exception:
+                pass
+
+    def _refresh_notifications(self) -> None:
+        super()._refresh_notifications()
+        self._prune_empty_toast_holders()
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: str = "information",
+        timeout: float | None = 3,
+        markup: bool = True,
+    ) -> None:
+        # Mirror status in the project pane and keep one current toast.
+        self.query_one("#status", Static).update(message)
+        super().clear_notifications()
+        super().notify(message, title=title, severity=severity, timeout=timeout, markup=markup)
 
     def _refresh_status(self) -> None:
         state = "saved" if self.dirty is False and self.path is not None else "[yellow]unsaved changes[/yellow]"

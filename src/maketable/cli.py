@@ -95,7 +95,6 @@ def _write_file(path: Path, text: str) -> None:
         raise typer.Exit(code=1)
 
 
-# Only used for testing and raw cli usage
 def _print_entries_table(response: GeneratedResponse, target: Console = console):
 
     if not response.entries:
@@ -165,7 +164,6 @@ def _print_entries_table(response: GeneratedResponse, target: Console = console)
         target.print()
 
 
-# Also this
 def _print_violations(response: GeneratedResponse, target: Console = console):
 
     if not response.violations:
@@ -197,7 +195,6 @@ def _resolve_format(
     return OutputFormat.table
 
 
-# Writes the res json to a result file
 def _write_output(
     response: GeneratedResponse,
     output_file: Path | None,
@@ -399,6 +396,11 @@ def generate(
 
     if not response.success:
         err_console.print("[red]No feasible timetable found.[/red]")
+        if fast:
+            err_console.print(
+                "[yellow]--fast caps the solver at 5 seconds; retry with "
+                "--time-limit 30 or higher for larger projects.[/yellow]"
+            )
         if response.violations:
             _print_violations(response, err_console)
         raise typer.Exit(code=1)

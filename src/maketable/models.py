@@ -230,12 +230,15 @@ class ProjectInput(BaseModel):
 
     @field_validator("break_slots")
     @classmethod
-    def _break_slots_valid(cls, value: List[int]) -> List[int]:
+    def _break_slots_valid(cls, value: List[int], info: ValidationInfo) -> List[int]:
+        slots = info.data.get("slots")
         if len(set(value)) != len(value):
             raise ValueError("break_slots cannot contain duplicates")
         for s in value:
             if s < 1:
                 raise ValueError("break_slots indices must be >= 1")
+            if slots is not None and s > slots:
+                raise ValueError(f"break slot {s} exceeds project total slots ({slots})")
         return sorted(value)
 
 

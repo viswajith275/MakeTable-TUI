@@ -156,15 +156,15 @@ function Verify-ArchiveChecksum([string]$TargetFile, [string]$SidecarUrl) {
     }
 
     if ([string]::IsNullOrWhiteSpace($sidecarContent)) {
-        Write-LogWarn "Checksum sidecar not found. Skipping verification."
-        return
+        Write-LogError "Checksum sidecar not found at $SidecarUrl. Refusing to install an unverified binary (use -NoVerify to override)."
+        throw "Checksum verification failed."
     }
 
     $cleanSidecar = $sidecarContent.TrimStart([char]0xFEFF).Trim()
     $firstToken = ($cleanSidecar -split "\s+")[0].ToLowerInvariant()
     if ($firstToken -notmatch "^[0-9a-f]{64}$") {
-        Write-LogWarn "Malformed checksum file. Skipping verification."
-        return
+        Write-LogError "Malformed checksum file at $SidecarUrl. Refusing to install an unverified binary (use -NoVerify to override)."
+        throw "Checksum verification failed."
     }
 
     $actual = (Get-FileHash -Path $TargetFile -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -12,7 +12,7 @@ INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 DRY_RUN=false
 PURGE_RC=false
 
-# naive color override check
+# Force colors only when explicitly requested.
 if [[ -t 1 || "${CLICOLOR_FORCE:-0}" == "1" ]]; then
     readonly C_RED=$'\033[0;31m'
     readonly C_GRN=$'\033[0;32m'
@@ -74,7 +74,7 @@ remove_binary() {
 }
 
 cleanup_rc() {
-    # inspects static candidate list rather than active shell AST
+    # Scan common RC files, not just the active shell.
     local candidates=(
         "$HOME/.bashrc"
         "$HOME/.bash_profile"
@@ -94,7 +94,7 @@ cleanup_rc() {
         local temp_rc
         temp_rc="$(mktemp)"
 
-        # regex-based function deletion assumes unindented closing brace
+        # Function removal assumes the wrapper ends with an unindented closing brace.
         if [[ "$PURGE_RC" == true ]]; then
             awk -v b="$BIN_NAME" '
                 BEGIN { in_func = 0 }
@@ -113,7 +113,7 @@ cleanup_rc() {
             ' "$rc" > "$temp_rc"
         fi
 
-        # compare before touching to preserve timestamps when no changes occur
+
         if ! cmp -s "$temp_rc" "$rc"; then
             mv "$temp_rc" "$rc"
             log_success "Cleaned configuration entries in ${C_BOLD}$rc${C_RESET}"

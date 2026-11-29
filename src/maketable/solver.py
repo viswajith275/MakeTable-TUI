@@ -10,9 +10,10 @@ from .models import (
     valid_block_starts,
 )
 import collections
+import math
 import threading
 import time
-from typing import Callable, Dict, List
+from typing import Callable
 
 @dataclass
 class SlackTracker:
@@ -141,7 +142,7 @@ class TimeTableGenerator:
         self.class_schedule   = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(list)))
         self.class_subject_schedule = collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(lambda: collections.defaultdict(list))))
         self.assignment_schedule = collections.defaultdict(lambda: collections.defaultdict(dict))
-        self.error_slacks: Dict[str, SlackTracker] = {}
+        self.error_slacks: dict[str, SlackTracker] = {}
         self.slack_counter: int = 0
         self.silent_minimization: list = []
         self._built = False
@@ -1125,9 +1126,6 @@ class TimeTableGenerator:
         self._teacher_assignment_first_slot_days()
 
     def _all_assignment_vars(self) -> list[cp_model.IntVar]:
-        # Deduplicate co-scheduled variables by id so shared variables aren't weighted multiple times
-        # unnecessarily or hinted redundantly, wait: preserve original weighting for backward-compat
-        # with _build_and_apply_all_constraints tests.
         return [
             var
             for day_vars in self.assignment_schedule.values()
@@ -1191,15 +1189,11 @@ class TimeTableGenerator:
         self._apply_minimization()
         self._built = True
 
-    
-    def _fetch_error_slacks(self, solver: cp_model.CpSolver) -> List[ViolationOut]:
-
-        # Several windows can report the same soft constraint; show it once.
+    def _fetch_error_slacks(self, solver: cp_model.CpSolver) -> list[ViolationOut]:
+        # Deduplicate the same soft constraint reported by several windows.
         slack_errors: dict[str, ViolationOut] = {}
         for slack in self.error_slacks.values():
-
             value = solver.value(slack.variable)
-
             if value > 0:
                 existing = slack_errors.get(slack.error_msg)
                 if existing is None:
@@ -1208,11 +1202,9 @@ class TimeTableGenerator:
                     )
                 else:
                     existing.val += value
-
         return list(slack_errors.values())
-    
-    
-    def _fetch_timetable_entries(self, solver: cp_model.CpSolver) -> List[TimeTableEntryOutput]: # Also for now return the list of timetable after schema/model definition
+
+    def _fetch_timetable_entries(self, solver: cp_model.CpSolver) -> list[TimeTableEntryOutput]:
         
         timetable_entries = []
 
@@ -1269,14 +1261,22 @@ class TimeTableGenerator:
         cancel_event: threading.Event | None = None,
     ) -> tuple[cp_model.CpSolver, int]:
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = max(0.01, float(time_limit_sec))
+        time_limit_sec = float(time_limit_sec)
+        if not math.isfinite(time_limit_sec) or time_limit_sec <= 0:
+            time_limit_sec = 0.01
+        solver.parameters.max_time_in_seconds = time_limit_sec
         # CP-SAT is only deterministic with a single worker; more workers trade
         # exact reproducibility for speed on large problems.
-        solver.parameters.num_search_workers = max(1, workers)
-        solver.parameters.random_seed = seed
+        workers = int(workers)
+        if workers < 1:
+            workers = 1
+        solver.parameters.num_search_workers = workers
+        solver.parameters.random_seed = int(seed)
         solver.parameters.symmetry_level = 2
         if gap_limit is not None:
-            solver.parameters.relative_gap_limit = max(0.0, float(gap_limit))
+            gap_limit = float(gap_limit)
+            if math.isfinite(gap_limit) and gap_limit >= 0:
+                solver.parameters.relative_gap_limit = gap_limit
 
         stopper = None
         if patience > 0 or no_solution_timeout is not None or cancel_event is not None:
@@ -1376,9 +1376,12 @@ class TimeTableGenerator:
                 break_slots=self.break_slots,
             )
 
-        total_budget = min(float(time_limit_sec), 5.0) if fast else float(time_limit_sec)
-        total_budget = max(0.01, total_budget)
-        effective_patience = 0.0 if fast else max(0.0, float(patience))
+        time_limit_sec = float(time_limit_sec)
+        if not math.isfinite(time_limit_sec) or time_limit_sec <= 0:
+            time_limit_sec = 60.0
+        total_budget = min(time_limit_sec, 5.0) if fast else time_limit_sec
+        patience = float(patience)
+        effective_patience = 0.0 if fast or not math.isfinite(patience) or patience < 0 else patience
 
         # Preserve caller-built models untouched when _build_and_apply_all_constraints()
         # was invoked directly prior to solve().

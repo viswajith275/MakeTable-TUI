@@ -20,7 +20,7 @@ SKIP_VERIFY=false
 PLATFORM=""
 TMP_DIR=""
 
-# naive color override check
+# Force colors only when explicitly requested.
 if [[ -t 1 || "${CLICOLOR_FORCE:-0}" == "1" ]]; then
     readonly C_RED=$'\033[0;31m'
     readonly C_GRN=$'\033[0;32m'
@@ -172,15 +172,15 @@ verify_checksum() {
     local sidecar_content
     sidecar_content="$(http_get "$sidecar_url" 2>/dev/null || true)"
     if [[ -z "$sidecar_content" ]]; then
-        log_warn "Checksum sidecar not found. Skipping verification."
-        return 0
+        log_error "Checksum sidecar not found at ${sidecar_url}. Refusing to install an unverified binary (use --no-verify to override)."
+        exit 1
     fi
 
     local expected actual
     expected="$(echo "$sidecar_content" | awk '{print tolower($1); exit}')"
     if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
-        log_warn "Malformed checksum file. Skipping verification."
-        return 0
+        log_error "Malformed checksum file at ${sidecar_url}. Refusing to install an unverified binary (use --no-verify to override)."
+        exit 1
     fi
 
     if has_cmd sha256sum; then
@@ -188,8 +188,8 @@ verify_checksum() {
     elif has_cmd shasum; then
         actual="$(shasum -a 256 "$target_file" | awk '{print tolower($1)}')"
     else
-        log_warn "No sha256sum/shasum utility found. Skipping verification."
-        return 0
+        log_error "No sha256sum/shasum utility found. Cannot verify the download (use --no-verify to override)."
+        exit 1
     fi
 
     if [[ "$expected" != "$actual" ]]; then
@@ -203,6 +203,13 @@ extract_archive() {
     local src="$1" dest="$2"
     case "$src" in
         *.tar.gz|*.tgz) tar -xzf "$src" -C "$dest" ;;
+        *.zip)
+            if ! has_cmd unzip; then
+                log_error "Cannot extract ${src}: 'unzip' is not installed. Use a .tar.gz archive instead."
+                exit 1
+            fi
+            unzip -q "$src" -d "$dest"
+            ;;
         *) cp "$src" "$dest/$BIN_NAME" && chmod +x "$dest/$BIN_NAME" ;;
     esac
 }
