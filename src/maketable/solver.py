@@ -1277,6 +1277,13 @@ class TimeTableGenerator:
         solver.parameters.num_search_workers = workers
         solver.parameters.random_seed = int(seed)
         solver.parameters.symmetry_level = 2
+        # LNS-only spends the budget improving a feasible timetable instead of
+        # re-exploring the whole space, which cuts soft violations on tight
+        # instances at the same wall time. It needs multiple workers to find a
+        # first solution on large models, and the soft fallback keeps the
+        # default search so an infeasible hard phase still degrades gracefully.
+        if workers > 1 and self._hard_mode:
+            solver.parameters.use_lns_only = True
         if gap_limit is not None:
             gap_limit = float(gap_limit)
             if math.isfinite(gap_limit) and gap_limit >= 0:
