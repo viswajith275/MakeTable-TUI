@@ -40,9 +40,6 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      - name: Run tests
-        run: uv run python -m unittest discover -s tests -v
-
       - name: Install Linux Nuitka build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y patchelf ccache

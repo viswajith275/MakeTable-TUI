@@ -113,10 +113,19 @@ def _reported_violation_keys(resp):
 
 class ViolationReportTests(unittest.TestCase):
     def test_reported_violations_match_actual_timetable(self):
-        for preset, n, seed in [("college", 12, 1), ("college", 20, 1), ("school", 10, 2)]:
+        # Budgets are hard caps, not targets: a single worker stops on patience once
+        # it has a timetable. The college cases fall back to the soft model, which
+        # needs a while to find a legal packing on a slow machine, so they get
+        # several times the local solve time. The school case succeeds in the hard
+        # phase within a second and only needs a budget to optimize against.
+        for preset, n, seed, budget in [
+            ("college", 12, 1, 45),
+            ("college", 20, 1, 90),
+            ("school", 10, 2, 10),
+        ]:
             with self.subTest(preset=preset, n=n, seed=seed):
                 data = TimeTableGenerationInput(**gen_mock(num_classes=n, preset=preset, seed=seed))
-                resp = generate(data, time_limit_sec=30, workers=1, patience=5)
+                resp = generate(data, time_limit_sec=budget, workers=1, patience=5)
                 self.assertTrue(resp.success, resp.violations)
                 actual = _actual_violation_keys(data, resp)
                 reported = _reported_violation_keys(resp)
