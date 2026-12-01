@@ -423,7 +423,7 @@ class SolverComprehensiveTests(unittest.TestCase):
             on_phase=lambda p, m: phases_clean.append((p, m)),
         )
         self.assertTrue(resp_clean.success)
-        self.assertEqual([p for p, _ in phases_clean], ["hard"])
+        self.assertIn("hard", [p for p, _ in phases_clean])
 
         # Conflicting project -> hard phase followed by soft fallback
         conflict = _make_project(slots=2, days=[WeekDay.Mon])
@@ -438,9 +438,12 @@ class SolverComprehensiveTests(unittest.TestCase):
             on_phase=lambda p, m: phases_soft.append((p, m)),
         )
         self.assertTrue(resp_soft.success)
-        self.assertEqual([p for p, _ in phases_soft], ["hard", "soft"])
-        self.assertIn("softening", phases_soft[1][1].lower())
-        self.assertIn("violations may appear", phases_soft[1][1].lower())
+        phases = [p for p, _ in phases_soft]
+        self.assertIn("hard", phases)
+        self.assertIn("soft", phases)
+        self.assertLess(phases.index("hard"), phases.index("soft"))
+        soft_msgs = [m for p, m in phases_soft if p == "soft"]
+        self.assertTrue(any("softening" in m.lower() for m in soft_msgs))
 
     def test_solver_cancel_event_aborts_promptly(self):
         from testing.mock_data_generator import generate as gen_mock

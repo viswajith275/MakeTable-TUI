@@ -1735,12 +1735,9 @@ class TimetableApp(App):
         cancel_event = threading.Event()
         self._solve_cancel_event = cancel_event
         self._set_solving_ui(True)
-        self.query_one("#status", Static).update(
-            "[yellow]Phase 1/2: Solving with hard constraints…[/yellow]"
-        )
-        self.query_one("#tt-summary", Static).update(
-            "[yellow]Phase 1/2: Solving with hard constraints…[/yellow]"
-        )
+        start_msg = "Solving: preparing model…"
+        self.query_one("#status", Static).update(f"[yellow]{start_msg}[/yellow]")
+        self.query_one("#tt-summary", Static).update(f"[yellow]{start_msg}[/yellow]")
         self._solve_worker(
             data,
             time_limit,
@@ -1834,18 +1831,23 @@ class TimetableApp(App):
             return
         if cancel_event is not None and cancel_event.is_set():
             return
+        display = message
+        if phase == "partition":
+            display = f"[cyan]Partitioning:[/cyan] {message}"
+        elif phase == "portfolio":
+            display = f"[cyan]Portfolio:[/cyan] {message}"
+        elif phase == "soft":
+            display = f"[bold yellow]{message}[/bold yellow]"
+
+        self.query_one("#status", Static).update(display)
+        self.query_one("#tt-summary", Static).update(display)
         if phase == "soft":
-            self.query_one("#status", Static).update(f"[bold yellow]{message}[/bold yellow]")
-            self.query_one("#tt-summary", Static).update(f"[bold yellow]{message}[/bold yellow]")
             self.notify(
                 "Hard constraints could not be satisfied; softening constraints (violations may appear).",
-                title="Phase 2: Softening Constraints",
+                title="Softening Constraints",
                 severity="warning",
                 timeout=5,
             )
-        else:
-            self.query_one("#status", Static).update(f"[yellow]{message}[/yellow]")
-            self.query_one("#tt-summary", Static).update(f"[yellow]{message}[/yellow]")
 
     def _on_solve_cancelled(self, run_id: int | None = None) -> None:
         if run_id is not None and run_id != self._solve_run_id:
@@ -1881,7 +1883,16 @@ class TimetableApp(App):
         self._set_solving_ui(False)
         self._sync_timetable_selectors()
         self._refresh_timetable()
-        self._refresh_status()
+        # Keep solve outcome visible in status bar; _refresh_status would overwrite it.
+        if self.response_stale:
+            status_msg = "[yellow]Results are from an earlier project state — regenerate to refresh.[/yellow]"
+        elif response.success and response.violations:
+            status_msg = f"[yellow]Generated {len(response.entries)} entries with {len(response.violations)} violation(s).[/yellow]"
+        elif response.success:
+            status_msg = f"[green]Generated {len(response.entries)} entries cleanly.[/green]"
+        else:
+            status_msg = f"[red]No feasible timetable found ({len(response.violations)} violation(s)).[/red]"
+        self.query_one("#status", Static).update(status_msg)
         # Clear focus before switching tabs so a focused widget inside another
         # tab does not cause TabbedContent to snap back when hidden.
         self.set_focus(None)
@@ -2336,8 +2347,7 @@ class TimetableApp(App):
         timeout: float | None = 3,
         markup: bool = True,
     ) -> None:
-        # Mirror status in the project pane and keep one current toast.
-        self.query_one("#status", Static).update(message)
+        # Toasts are transient; status bar is managed by solve/refresh flow.
         super().clear_notifications()
         super().notify(message, title=title, severity=severity, timeout=timeout, markup=markup)
 

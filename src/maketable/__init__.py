@@ -128,11 +128,12 @@ def generate(
     strict: bool = False,
     on_phase: Callable[[str, str], None] | None = None,
     cancel_event: threading.Event | None = None,
+    portfolio: bool = True,
 ) -> GeneratedResponse:
     """Validate and solve a timetable in one call."""
     from .solver import TimeTableGenerator
 
-    data = TimeTableGenerationInput.model_validate(data.model_dump())
+    # TimeTableGenerator validates and deep-copies the input, so don't do it twice.
     return TimeTableGenerator(RawData=data, HintData=hint).solve(
         time_limit_sec=time_limit_sec,
         seed=seed,
@@ -143,4 +144,5 @@ def generate(
         strict=strict,
         on_phase=on_phase,
         cancel_event=cancel_event,
+        portfolio=portfolio,
     )

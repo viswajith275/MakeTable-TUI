@@ -11,8 +11,10 @@ from .models import (
 )
 import collections
 import math
+import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 @dataclass
@@ -87,6 +89,8 @@ class TimeTableGenerator:
         # The solver is a public entry point, so validate again instead of
         # trusting a model that may have been mutated by the caller.
         RawData = TimeTableGenerationInput.model_validate(RawData.model_dump())
+        self.input_data = RawData
+        self.hint = HintData
 
         self.ASSIGNMENT_WEIGHT = 10
 
@@ -1342,7 +1346,7 @@ class TimeTableGenerator:
             break_slots=self.break_slots,
         )
 
-    def solve(
+    def _solve_single(
         self,
         time_limit_sec: float = 60,
         seed: int = 42,
@@ -1473,6 +1477,266 @@ class TimeTableGenerator:
         if cancel_event is not None and cancel_event.is_set():
             return _cancelled_response()
         return self._build_response(solver, status)
-        
 
+    @staticmethod
+    def _portfolio_specs(workers: int, base_seed: int, attempts: int | None = None) -> list[tuple[int, int]]:
+        workers = max(1, int(workers))
+        base_seed = int(base_seed)
+        if attempts is None:
+            # Keep at least 8 workers per attempt. Splitting an 8-worker solve
+            # into 2-4 weak attempts measurably hurt quality and speed; extra
+            # attempts only pay off on machines with many more cores.
+            attempts = max(1, min(4, workers // 8))
+        attempts = max(1, int(attempts))
+        specs: list[tuple[int, int]] = []
+        remaining = workers
+        for i in range(attempts):
+            left = attempts - i
+            w = max(1, remaining // left)
+            remaining -= w
+            specs.append((w, base_seed + i))
+        return specs
+
+    def _solve_portfolio(
+        self,
+        *,
+        time_limit_sec: float,
+        seed: int,
+        workers: int,
+        fast: bool,
+        gap_limit: float | None,
+        patience: float,
+        strict: bool,
+        on_phase: Callable[[str, str], None] | None,
+        cancel_event: threading.Event | None,
+        attempts: int | None = None,
+    ) -> GeneratedResponse:
+        specs = self._portfolio_specs(workers, seed, attempts=attempts)
+        # Avoid splitting into 1-worker attempts; a single multi-worker solve is usually better.
+        if len(specs) > 1 and min(w for w, _ in specs) < 2:
+            specs = [(max(1, int(workers)), int(seed))]
+        if len(specs) == 1 or self._built:
+            return self._solve_single(
+                time_limit_sec=time_limit_sec,
+                seed=seed,
+                workers=workers,
+                fast=fast,
+                gap_limit=gap_limit,
+                patience=patience,
+                strict=strict,
+                on_phase=on_phase,
+                cancel_event=cancel_event,
+            )
+
+        if on_phase is not None:
+            on_phase(
+                "portfolio",
+                f"Running portfolio search ({len(specs)} attempts × {specs[0][0]} workers, seed {seed})…",
+            )
+
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        from .partition import response_score
+
+        deadline = time.monotonic() + max(0.01, float(time_limit_sec))
+        stop_event = threading.Event()
+        best: GeneratedResponse | None = None
+
+        def run_one(idx: int, spec_workers: int, spec_seed: int, run_cancel: threading.Event | None) -> GeneratedResponse:
+            remaining = max(0.2, deadline - time.monotonic())
+            if (cancel_event is not None and cancel_event.is_set()) or stop_event.is_set():
+                return GeneratedResponse(success=False, entries=[], violations=[ViolationOut(error_msg="Solving cancelled by user", val=1)], break_slots=self.break_slots)
+            local_on_phase = None
+            if on_phase is not None:
+                def local_on_phase(phase: str, msg: str) -> None:
+                    on_phase(phase, f"[attempt {idx}/{len(specs)}] {msg}")
+            gen = TimeTableGenerator(RawData=self.input_data, HintData=self.hint)
+            return gen._solve_single(
+                time_limit_sec=remaining,
+                seed=spec_seed,
+                workers=spec_workers,
+                fast=fast,
+                gap_limit=gap_limit,
+                patience=patience,
+                strict=strict,
+                on_phase=local_on_phase,
+                cancel_event=run_cancel,
+            )
+
+        max_pool = min(len(specs), max(1, (os.cpu_count() or 1)))
+        proxies: list[threading.Event] = []
+        with ThreadPoolExecutor(max_workers=max_pool) as ex:
+            futures = []
+            for i, (w, s) in enumerate(specs):
+                if cancel_event is None:
+                    run_cancel = stop_event
+                else:
+                    proxy = threading.Event()
+                    proxies.append(proxy)
+                    if cancel_event.is_set() or stop_event.is_set():
+                        proxy.set()
+                    else:
+                        def _watch(src=cancel_event, dst=proxy):
+                            while not dst.is_set() and not src.is_set() and not stop_event.is_set():
+                                stop_event.wait(0.05)
+                            dst.set()
+                        threading.Thread(target=_watch, daemon=True).start()
+                    run_cancel = proxy
+                futures.append(ex.submit(run_one, i + 1, w, s, run_cancel))
+            for fut in as_completed(futures):
+                resp = fut.result()
+                if best is None or response_score(resp) < response_score(best):
+                    best = resp
+                    if best.success and not best.violations:
+                        stop_event.set()
+                        for pxy in proxies:
+                            pxy.set()
+                        break
+        stop_event.set()
+        for pxy in proxies:
+            pxy.set()
+
+        if best is None:
+            return GeneratedResponse(success=False, entries=[], violations=[ViolationOut(error_msg="Solver did not produce a result", val=1)], break_slots=self.break_slots)
+        return best
+
+    def solve(
+        self,
+        time_limit_sec: float = 60,
+        seed: int = 42,
+        workers: int = 8,
+        *,
+        fast: bool = False,
+        gap_limit: float | None = None,
+        patience: float = 5,
+        strict: bool = False,
+        on_phase: Callable[[str, str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+        portfolio: bool = True,
+    ) -> GeneratedResponse:
+        from .partition import find_independent_partitions, merge_responses, response_score
+
+        if cancel_event is not None and cancel_event.is_set():
+            return GeneratedResponse(success=False, entries=[], violations=[ViolationOut(error_msg="Solving cancelled by user", val=1)], break_slots=self.break_slots)
+
+        if not self.assignments:
+            return GeneratedResponse(success=True, entries=[], violations=[], break_slots=self.break_slots)
+
+        partitions = find_independent_partitions(self.input_data)
+        if len(partitions) == 1:
+            if portfolio and not fast:
+                local_cancel = cancel_event
+                early_cancel = threading.Event() if cancel_event is None else cancel_event
+                resp = self._solve_portfolio(
+                    time_limit_sec=time_limit_sec,
+                    seed=seed,
+                    workers=workers,
+                    fast=fast,
+                    gap_limit=gap_limit,
+                    patience=patience,
+                    strict=strict,
+                    on_phase=on_phase,
+                    cancel_event=early_cancel,
+                )
+                # If we created the early-stop event and got no success, keep the best found (don't fake cancel).
+                _ = local_cancel
+                return resp
+            return self._solve_single(
+                time_limit_sec=time_limit_sec,
+                seed=seed,
+                workers=workers,
+                fast=fast,
+                gap_limit=gap_limit,
+                patience=patience,
+                strict=strict,
+                on_phase=on_phase,
+                cancel_event=cancel_event,
+            )
+
+        # Independent partitions: solve concurrently, each with a proportional
+        # time budget and worker share. Results merge in partition order so the
+        # output stays deterministic regardless of completion order.
+        total_assignments = max(1, sum(len(p.assignment_ids) for p in partitions))
+        time_limit_sec = float(time_limit_sec)
+        if not math.isfinite(time_limit_sec) or time_limit_sec <= 0:
+            time_limit_sec = 60.0
+        total_budget = min(time_limit_sec, 5.0) if fast else time_limit_sec
+        deadline = time.monotonic() + total_budget
+        if on_phase is not None:
+            on_phase("partition", f"Detected {len(partitions)} independent components; solving separately…")
+        # A single worker keeps the deterministic single-thread path; otherwise
+        # run components side by side, bounded by the requested workers and cores.
+        max_pool = min(len(partitions), os.cpu_count() or 1, max(1, int(workers)))
+        waves = max(1, (len(partitions) + max_pool - 1) // max_pool)
+        # Keep the floor small enough that a full set of waves still fits the budget.
+        min_budget = min(1.0, total_budget / waves) if total_budget > 0 else 0.2
+
+        def solve_part(
+            idx: int,
+            part,
+            part_budget: float,
+            part_workers: int,
+        ) -> GeneratedResponse:
+            if cancel_event is not None and cancel_event.is_set():
+                return GeneratedResponse(success=False, entries=[], violations=[ViolationOut(error_msg="Solving cancelled by user", val=1)], break_slots=self.break_slots)
+            # A queued component starts later; never let it run past the global deadline.
+            part_budget = min(part_budget, max(0.2, deadline - time.monotonic()))
+            part_on_phase = None
+            if on_phase is not None:
+                def part_on_phase(phase: str, msg: str, i=idx, n=len(partitions)):
+                    on_phase(phase, f"[part {i}/{n}] {msg}")
+            part_hint = None
+            if self.hint is not None and self.hint.entries:
+                hint_entries = [e for e in self.hint.entries if e.assignment_id in part.assignment_ids]
+                if hint_entries:
+                    part_hint = GeneratedResponse(success=True, entries=hint_entries, violations=[], break_slots=self.break_slots)
+            gen = TimeTableGenerator(RawData=part.data, HintData=part_hint)
+            if portfolio and part_workers > 1 and not fast:
+                return gen._solve_portfolio(
+                    time_limit_sec=part_budget,
+                    seed=seed + idx,
+                    workers=part_workers,
+                    fast=fast,
+                    gap_limit=gap_limit,
+                    patience=patience,
+                    strict=strict,
+                    on_phase=part_on_phase,
+                    cancel_event=cancel_event,
+                )
+            return gen._solve_single(
+                time_limit_sec=part_budget,
+                seed=seed + idx,
+                workers=part_workers,
+                fast=fast,
+                gap_limit=gap_limit,
+                patience=patience,
+                strict=strict,
+                on_phase=part_on_phase,
+                cancel_event=cancel_event,
+            )
+
+        plans = []
+        for i, part in enumerate(partitions, 1):
+            share = len(part.assignment_ids) / total_assignments
+            proportional = total_budget * share
+            # Don't starve small partitions; cap by the total budget.
+            part_budget = max(0.2, min(total_budget, max(proportional, min_budget)))
+            part_workers = max(1, min(workers, int(round(workers * share)) or 1))
+            plans.append((i, part, part_budget, part_workers))
+
+        # A single worker keeps the deterministic single-thread path.
+        if max_pool <= 1 or workers <= 1:
+            responses = [solve_part(*plan) for plan in plans]
+        else:
+            with ThreadPoolExecutor(max_workers=max_pool) as ex:
+                futures = [ex.submit(solve_part, *plan) for plan in plans]
+                responses = [f.result() for f in futures]
+
+        merged = merge_responses(responses, self.break_slots)
+        merged = GeneratedResponse.model_validate(merged.model_dump())
+        from .partition import check_merged_hard_conflicts
+        conflicts = check_merged_hard_conflicts(self.input_data, merged)
+        if conflicts:
+            merged.success = False
+            merged.violations.append(ViolationOut(error_msg=f"Merged result failed global check: {conflicts[0]}", val=len(conflicts)))
+        return merged
 
