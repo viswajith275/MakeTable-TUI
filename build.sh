@@ -22,7 +22,8 @@ uv sync
 # without it the payload is stored uncompressed and the binary is much larger.
 # --include-package-data=textual is not used: the only data files Textual ships
 # are tree-sitter grammars for its optional "syntax" extra, which this app
-# never installs. --include-package-data=ortools is also omitted because Nuitka's
+# never installs. --include-package-data=maketable bundles the Roboto fonts
+# used by the PDF report. --include-package-data=ortools is also omitted because Nuitka's
 # built-in ortools package config already bundles ortools/.libs as DLLs (passing
 # it on Linux conflicts with versioned .so.* files like libCbc.so.2).
 
@@ -47,6 +48,7 @@ NUITKA_EXCLUDES=(
 uv run python -m nuitka \
     --onefile \
     --include-package=maketable \
+    --include-package-data=maketable \
     --include-package=pydantic \
     --include-package=pydantic_core \
     --include-package=textual \
@@ -66,6 +68,7 @@ uv run python -m nuitka \
 #        uv run python -m nuitka `
 #            --onefile `
 #            --include-package=maketable `
+#            --include-package-data=maketable `
 #            --include-package=pydantic `
 #            --include-package=pydantic_core `
 #            --include-package=textual `
@@ -103,6 +106,7 @@ uv run python -m nuitka \
         uv run python -m nuitka \
             --onefile \
             --include-package=maketable \
+            --include-package-data=maketable \
             --include-package=pydantic \
             --include-package=pydantic_core \
             --include-package=textual \

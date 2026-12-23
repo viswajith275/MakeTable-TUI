@@ -28,6 +28,7 @@ class OutputFormat(str, Enum):
     json = "json"
     table = "table"
     csv = "csv"
+    pdf = "pdf"
 
 
 def _load_input(input_file: Path) -> TimeTableGenerationInput:
@@ -90,6 +91,16 @@ def _write_file(path: Path, text: str) -> None:
     path = path.expanduser()
     try:
         path.write_text(text, encoding="utf-8")
+    except OSError as e:
+        err_console.print(f"[red]Could not write {path}:[/red] {e}")
+        raise typer.Exit(code=1)
+
+
+def _write_bytes(path: Path, data: bytes) -> None:
+    """Write binary output to a file, reporting failures without a traceback."""
+    path = path.expanduser()
+    try:
+        path.write_bytes(data)
     except OSError as e:
         err_console.print(f"[red]Could not write {path}:[/red] {e}")
         raise typer.Exit(code=1)
@@ -192,6 +203,8 @@ def _resolve_format(
             return OutputFormat.json
         if suffix == ".csv":
             return OutputFormat.csv
+        if suffix == ".pdf":
+            return OutputFormat.pdf
     return OutputFormat.table
 
 
@@ -200,6 +213,7 @@ def _write_output(
     output_file: Path | None,
     fmt: OutputFormat,
     show_violations: bool,
+    data: TimeTableGenerationInput,
 ):
     if output_file is not None:
         output_file = output_file.expanduser()
@@ -228,6 +242,23 @@ def _write_output(
                 _print_violations(response)
         else:
             typer.echo(csv_text, nl=False)
+        return
+
+    if fmt == OutputFormat.pdf:
+        from .report import build_pdf
+
+        pdf_bytes = build_pdf(data, response)
+        if output_file:
+            _write_bytes(output_file, pdf_bytes)
+            err_console.print(
+                f"[green]Wrote PDF report for {len(response.entries)} entries to[/green] "
+                f"{output_file}"
+            )
+            if show_violations:
+                _print_violations(response)
+        else:
+            sys.stdout.buffer.write(pdf_bytes)
+            sys.stdout.buffer.flush()
         return
 
     if output_file:
@@ -406,7 +437,7 @@ def generate(
         raise typer.Exit(code=1)
 
     _write_output(
-        response, output_file, _resolve_format(fmt, output_file), show_violations
+        response, output_file, _resolve_format(fmt, output_file), show_violations, data
     )
 
     err_console.print(

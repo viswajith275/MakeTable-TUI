@@ -73,7 +73,7 @@ uv sync
 uv run timetable
 ```
 
-Inside the TUI: open `test_json.json` or build a fresh project, watch the Feasibility panel, press `Ctrl+G`, then flip between the four grid views and export to CSV or JSON.
+Inside the TUI: open `test_json.json` or build a fresh project, watch the Feasibility panel, press `Ctrl+G`, then flip between the four grid views and export to CSV, JSON, or a designed PDF.
 
 ---
 
@@ -98,7 +98,7 @@ Work left to right through the tabs. Each one edits a slice of the project and w
 | **Teachers** | `max_per_day`, `max_per_week`, `max_consecutive`, optional `max_days_per_week`, hard `unavailable_slots`, soft `avoid_slots`. |
 | **Subjects** | `morning_tendency` (`Low` / `Med` / `High`), daily and weekly min/max limits, and `fixed_slots`. |
 | **Assignments** | Pair a class, teacher, and subject. Optional batch/elective `tag`, `target_room_id` override, atomic `period_length`, `co_schedule_with` links, `first_slot_days`. |
-| **Timetable** | Adjust Time, Seed, Workers, Gap, Patience, Fast, and Hint settings. Generate. Browse the four grid views. Export CSV or JSON. |
+| **Timetable** | Adjust Time, Seed, Workers, Gap, Patience, Fast, and Hint settings. Generate. Browse the four grid views. Export CSV, JSON, or PDF. |
 
 ### The Feasibility panel
 
@@ -109,7 +109,7 @@ On the **Project** tab, MakeTable compares two numbers per class: slots you've m
 - **Solve controls** — time limit, seed, worker count, gap limit, patience, fast mode, and a warm-start hint from a previous result.
 - **Background solving** — the UI stays responsive while CP-SAT runs.
 - **Four grid views** — Class Schedule, Teacher Schedule, Room Schedule, All Entries.
-- **Export** — CSV, ready for Excel, or JSON, round-trippable as a warm-start hint.
+- **Export** — CSV, ready for Excel; JSON, round-trippable as a warm-start hint; or a designed PDF report that gives each class its own page: a timetable grid showing unique subject · teacher codes, followed by a compact key mapping each subject code to its subject name and each teacher code to its teacher.
 
 ### Keyboard shortcuts
 
@@ -156,7 +156,7 @@ timetable schema
 | Option | Description |
 |---|---|
 | `-o, --output PATH` | Output file (omit to print to stdout) |
-| `-f, --format json\|table\|csv` | Output format (defaults to the `--output` extension, else `table`) |
+| `-f, --format json\|table\|csv\|pdf` | Output format (defaults to the `--output` extension, else `table`) |
 | `-t, --time-limit SECONDS` | Maximum solver time in seconds (default `60`) |
 | `-s, --seed INT` | Random seed (default `42`) |
 | `-w, --workers INT` | Solver threads (default `8`; use `1` for deterministic runs) |
@@ -180,6 +180,9 @@ timetable generate school.json -f json | jq '.entries | length'
 
 # Clean CSV, no violation report
 timetable generate school.json -o schedule.csv --no-violations
+
+# Designed PDF report (also inferred from a .pdf --output path)
+timetable generate school.json -o timetable.pdf
 
 # Deep search warm-started from a previous result
 timetable generate school.json --previous-hint result.json -t 180 --patience 0 -o result_v2.json
@@ -360,6 +363,10 @@ room_grid    = response.get_room_grid("Room 101",        total_slots=data.projec
 # Export CSV
 Path("schedule.csv").write_text(response.to_csv(), encoding="utf-8")
 
+# Export the designed PDF timetable report
+from maketable.report import build_pdf
+Path("timetable.pdf").write_bytes(build_pdf(data, response))
+
 # DaySlot parsing round-trips
 slots = parse_day_slots("Mon:1, Wed:2-3")
 assert format_day_slots(slots) == "Mon:1, Wed:2, Wed:3"
@@ -371,13 +378,14 @@ refined = generator.solve(time_limit_sec=60, seed=42, workers=8)
 
 ## Architecture
 
-Four focused modules, one model:
+Five focused modules, one model:
 
 | Module | Role |
 |---|---|
 | `src/maketable/tui.py` | Textual terminal UI — tabbed editors, modal validation guardrails, search filters, background solving, grid views |
-| `src/maketable/cli.py` | Typer CLI with Rich-formatted timetable tables, CSV/JSON output, schema inspection |
+| `src/maketable/cli.py` | Typer CLI with Rich-formatted timetable tables, CSV/JSON/PDF output, schema inspection |
 | `src/maketable/models.py` | Pydantic v2 data models, cross-reference validators, feasibility calculations, grid builders, CSV export |
+| `src/maketable/report.py` | Designed PDF timetable report using fpdf2 with bundled Roboto fonts |
 | `src/maketable/solver.py` | OR-Tools CP-SAT constraint model, slack tracking, greedy and warm-start hinting, stagnation-based early stopping |
 
 ### Inside the CP-SAT solver

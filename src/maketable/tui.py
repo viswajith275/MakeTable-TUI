@@ -122,6 +122,17 @@ def atomic_write_text(path: Path, text: str) -> None:
         temp.unlink(missing_ok=True)
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Atomically replace a binary output file such as an exported PDF."""
+    target = path.resolve()
+    temp = target.with_name(f".{target.name}.tmp")
+    try:
+        temp.write_bytes(data)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def format_error(error: BaseException) -> str:
     if isinstance(error, ValidationError):
         lines = []
@@ -388,7 +399,7 @@ MakeTable generates optimized school timetables using OR-Tools CP-SAT.
 4. **Subjects**: Define subjects with morning tendencies, weekly/daily requirements, and optional fixed day/slot pins (e.g. `Tue:6-8, Thu:6-8`).
 5. **Assignments**: Map class + teacher + subject, optional batch/track tag, target room, period block length, co-scheduling (merged lectures or split batches), and first-slot days.
 6. **Timetable**: Set **Time**, **Seed**, **Workers**, **Gap**, and **Patience**, then press **Generate** (or `Ctrl+G` / `Enter` in an option field). **Fast** caps the solve at 5 seconds for a quick preview; **Hint** reuses the previous result as a warm start. **Gap** is a relative fraction (`0.02` = 2%, blank = off); **Patience** is seconds without improvement before stopping (`0` disables).
-7. **Inspect & Export**: Toggle between **Class Schedule**, **Teacher Schedule**, **Room Schedule**, and **All Entries**, then click **Export CSV** or **Export JSON**.
+7. **Inspect & Export**: Toggle between **Class Schedule**, **Teacher Schedule**, **Room Schedule**, and **All Entries**, then click **Export CSV**, **Export JSON**, or **Export PDF**. The PDF report gives each class its own page: a timetable grid with unique subject · teacher codes and a compact code key right below it.
 """
 
 
@@ -550,8 +561,10 @@ class TimetablePane(Vertical):
         with Horizontal(classes="action-bar tt-actions"):
             yield Button("Generate (Ctrl+G)", id="generate", variant="primary", compact=True)
             yield Button("Cancel Solve", id="cancel-solve", variant="error", compact=True, disabled=True)
+        with Horizontal(classes="action-bar tt-actions"):
             yield Button("Export CSV", id="export-csv", compact=True)
             yield Button("Export JSON", id="export-json", compact=True)
+            yield Button("Export PDF", id="export-pdf", compact=True)
 
         yield Static(id="tt-summary")
         table = SafeDataTable(id="table-timetable", cursor_type="row", zebra_stripes=True)
@@ -1974,6 +1987,28 @@ class TimetableApp(App):
         except OSError as err:
             self.notify(f"Could not export JSON: {err}", severity="error")
 
+    def _export_pdf(self) -> None:
+        if self.response is None or not self.response.entries:
+            self.notify("Generate a timetable first before exporting.", severity="warning")
+            return
+        self.push_screen(
+            PromptScreen("Export Timetable as PDF", "File destination path:", "timetable.pdf"),
+            lambda path: self._do_export_pdf(Path(path)) if path else None,
+        )
+
+    def _do_export_pdf(self, path: Path) -> None:
+        path = path.expanduser()
+        if not path.suffix:
+            path = path.with_suffix(".pdf")
+        try:
+            from .report import build_pdf
+
+            pdf_bytes = build_pdf(self.data, self.response)
+            atomic_write_bytes(path, pdf_bytes)
+            self.notify(f"Exported PDF to {path}", timeout=4)
+        except Exception as err:
+            self.notify(f"Could not export PDF: {err}", severity="error")
+
     # -- rendering ----------------------------------------------------------
 
     def _clear_search_inputs(self) -> None:
@@ -2402,6 +2437,9 @@ class TimetableApp(App):
             return
         if button_id == "export-json":
             self._export_json()
+            return
+        if button_id == "export-pdf":
+            self._export_pdf()
             return
 
         for prefix, action in (

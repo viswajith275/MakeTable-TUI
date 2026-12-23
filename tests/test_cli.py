@@ -131,6 +131,22 @@ class CliCommandTests(unittest.TestCase):
             self.assertIn("Timetable", table_text)
             self.assertNotIn("Violations", table_text)
 
+            # Designed PDF report via suffix inference and to stdout
+            out_pdf = tmp_dir / "result.pdf"
+            pdf_file_res = self.runner.invoke(
+                app, ["generate", str(tiny_json), "-o", str(out_pdf), "-w", "1", "--fast"]
+            )
+            self.assertEqual(pdf_file_res.exit_code, 0)
+            pdf_bytes = out_pdf.read_bytes()
+            self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+            self.assertGreater(len(pdf_bytes), 1000)
+
+            pdf_stdout_res = self.runner.invoke(
+                app, ["generate", str(tiny_json), "-f", "pdf", "-w", "1", "--fast"]
+            )
+            self.assertEqual(pdf_stdout_res.exit_code, 0)
+            self.assertTrue(pdf_stdout_res.stdout_bytes.startswith(b"%PDF-"))
+
     def test_generate_error_paths_and_non_tty_tui(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)

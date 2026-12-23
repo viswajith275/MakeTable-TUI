@@ -511,6 +511,7 @@ class CliComprehensiveTests(unittest.TestCase):
         self.assertEqual(loaded.project.name, "Audit School")
         self.assertIsNone(_load_hint_input(None))
         self.assertEqual(_resolve_format(OutputFormat.json, Path("a.csv")), OutputFormat.json)
+        self.assertEqual(_resolve_format(None, Path("a.pdf")), OutputFormat.pdf)
 
         out_file = self.tmp_path / "out.txt"
         _write_file(out_file, "hello")
@@ -528,11 +529,19 @@ class CliComprehensiveTests(unittest.TestCase):
         self.assertIn("No entries to display", txt)
         self.assertIn("Warn", txt)
 
-        # _write_output to json & csv files with violations enabled
-        _write_output(resp, self.tmp_path / "r.json", OutputFormat.json, show_violations=True)
-        _write_output(resp, self.tmp_path / "r.csv", OutputFormat.csv, show_violations=True)
+        # _write_output to json, csv & pdf files with violations enabled
+        _write_output(
+            resp, self.tmp_path / "r.json", OutputFormat.json, show_violations=True, data=loaded
+        )
+        _write_output(
+            resp, self.tmp_path / "r.csv", OutputFormat.csv, show_violations=True, data=loaded
+        )
+        _write_output(
+            resp, self.tmp_path / "r.pdf", OutputFormat.pdf, show_violations=False, data=loaded
+        )
         self.assertTrue((self.tmp_path / "r.json").exists())
         self.assertTrue((self.tmp_path / "r.csv").exists())
+        self.assertTrue((self.tmp_path / "r.pdf").read_bytes().startswith(b"%PDF-"))
 
     def test_cli_strict_flag_rejects_soft_only_conflict(self):
         proj = _make_project(slots=2, days=[WeekDay.Mon])

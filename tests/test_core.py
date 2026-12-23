@@ -436,6 +436,7 @@ class CliTests(unittest.TestCase):
 
         self.assertIs(_resolve_format(None, Path("out.json")), OutputFormat.json)
         self.assertIs(_resolve_format(None, Path("out.CSV")), OutputFormat.csv)
+        self.assertIs(_resolve_format(None, Path("out.PDF")), OutputFormat.pdf)
         self.assertIs(_resolve_format(None, Path("out.txt")), OutputFormat.table)
         self.assertIs(_resolve_format(None, None), OutputFormat.table)
         # An explicit --format always wins over the suffix.

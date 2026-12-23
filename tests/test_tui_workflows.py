@@ -29,6 +29,7 @@ class TuiWorkflowTests(unittest.IsolatedAsyncioTestCase):
             project_file = tmp_dir / "my_school"  # verifies .json suffix append
             csv_file = tmp_dir / "out_csv"
             json_file = tmp_dir / "out_json"
+            pdf_file = tmp_dir / "out_pdf"
 
             app = TimetableApp()
             async with app.run_test() as pilot:
@@ -50,10 +51,14 @@ class TuiWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
                 app._do_export_csv(csv_file)
                 app._do_export_json(json_file)
+                app._do_export_pdf(pdf_file)
                 await pilot.pause()
 
                 self.assertTrue((tmp_dir / "out_csv.csv").exists())
                 self.assertTrue((tmp_dir / "out_json.json").exists())
+                self.assertTrue(
+                    (tmp_dir / "out_pdf.pdf").read_bytes().startswith(b"%PDF-")
+                )
                 parsed = json.loads((tmp_dir / "out_json.json").read_text(encoding="utf-8"))
                 self.assertTrue(parsed["success"])
 

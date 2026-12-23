@@ -204,6 +204,7 @@ class TuiAsyncTests(unittest.IsolatedAsyncioTestCase):
                 "#generate",
                 "#export-csv",
                 "#export-json",
+                "#export-pdf",
             ):
                 widget = app.query_one(widget_id)
                 self.assertTrue(widget.visible, widget_id)
@@ -462,10 +463,10 @@ class TuiAsyncTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
 
                 # Timetable controls & action buttons render visibly with uniform 19x1 size
-                for ctl_id in ("#opt-time", "#opt-seed", "#opt-workers", "#opt-hint", "#generate", "#tt-view-mode", "#export-csv", "#export-json"):
+                for ctl_id in ("#opt-time", "#opt-seed", "#opt-workers", "#opt-hint", "#generate", "#tt-view-mode", "#export-csv", "#export-json", "#export-pdf"):
                     self.assertIsNotNone(app.query_one(ctl_id))
                 pos_grid = []
-                for btn_id in ("#generate", "#export-csv", "#export-json"):
+                for btn_id in ("#generate", "#export-csv", "#export-json", "#export-pdf"):
                     btn = app.query_one(btn_id, Button)
                     self.assertEqual(btn.region.height, 1)
                     self.assertEqual(btn.region.width, 19)
@@ -477,7 +478,7 @@ class TuiAsyncTests(unittest.IsolatedAsyncioTestCase):
                 app.query_one("#tt-view-mode", Select).value = "list"
                 await pilot.pause()
                 self.assertEqual(
-                    [app.query_one(b, Button).region for b in ("#generate", "#export-csv", "#export-json")],
+                    [app.query_one(b, Button).region for b in ("#generate", "#export-csv", "#export-json", "#export-pdf")],
                     pos_grid,
                 )
                 app.query_one("#tt-view-mode", Select).value = "class_grid"

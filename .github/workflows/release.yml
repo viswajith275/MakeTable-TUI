@@ -50,6 +50,7 @@ jobs:
           uv run python -m nuitka \
             --onefile \
             --include-package=maketable \
+            --include-package-data=maketable \
             --include-package=pydantic \
             --include-package=pydantic_core \
             --include-package=textual \
@@ -79,6 +80,7 @@ jobs:
           uv run python -m nuitka \
             --onefile \
             --include-package=maketable \
+            --include-package-data=maketable \
             --include-package=pydantic \
             --include-package=pydantic_core \
             --include-package=textual \
@@ -111,6 +113,7 @@ jobs:
           uv run python -m nuitka `
             --onefile `
             --include-package=maketable `
+            --include-package-data=maketable `
             --include-package=pydantic `
             --include-package=pydantic_core `
             --include-package=textual `
@@ -142,6 +145,8 @@ jobs:
           "./${{ matrix.output_dir }}/timetable" --help
           "./${{ matrix.output_dir }}/timetable" validate test_json.json
           "./${{ matrix.output_dir }}/timetable" generate test_json.json --fast -w 1 -f json >/dev/null
+          "./${{ matrix.output_dir }}/timetable" generate test_json.json --fast -w 1 -o "$RUNNER_TEMP/timetable_smoke.pdf"
+          test -s "$RUNNER_TEMP/timetable_smoke.pdf"
 
       - name: Smoke test Windows binary
         if: runner.os == 'Windows'
@@ -155,6 +160,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $exe generate test_json.json --fast -w 1 -f json | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $pdf = Join-Path $env:RUNNER_TEMP "timetable_smoke.pdf"
+          & $exe generate test_json.json --fast -w 1 -o $pdf
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath $pdf)) { throw "Missing $pdf" }
 
       - name: Package compressed release archive
         if: runner.os != 'Windows'

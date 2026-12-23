@@ -488,6 +488,7 @@ class CliEdgeCaseTests(unittest.TestCase):
         self.assertEqual(_resolve_format(None, None), OutputFormat.table)
         self.assertEqual(_resolve_format(None, Path("x.JSON")), OutputFormat.json)
         self.assertEqual(_resolve_format(None, Path("x.csv")), OutputFormat.csv)
+        self.assertEqual(_resolve_format(None, Path("x.pdf")), OutputFormat.pdf)
         self.assertEqual(_resolve_format(None, Path("x.txt")), OutputFormat.table)
         self.assertEqual(
             _resolve_format(OutputFormat.table, Path("x.json")), OutputFormat.table
@@ -613,8 +614,12 @@ class TuiEdgeCaseTests(unittest.IsolatedAsyncioTestCase):
                 with patch.dict(os.environ, {"HOME": tmp, "USERPROFILE": tmp}):
                     app._do_export_csv(Path("~/out.csv"))
                     app._do_export_json(Path("~/out.json"))
+                    app._do_export_pdf(Path("~/out.pdf"))
                 self.assertTrue((Path(tmp) / "out.csv").exists())
                 self.assertTrue((Path(tmp) / "out.json").exists())
+                self.assertTrue(
+                    (Path(tmp) / "out.pdf").read_bytes().startswith(b"%PDF-")
+                )
 
     async def test_subject_fixed_slots_roundtrip(self):
         app = TimetableApp()
