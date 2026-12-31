@@ -1,6 +1,7 @@
 """Tests for the designed PDF timetable report."""
 
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from maketable import (
@@ -18,6 +19,7 @@ from maketable import (
     WeekDay,
 )
 from maketable.report import (
+    _ReportPDF,
     _class_detail_rows,
     build_pdf,
     day_grid_runs,
@@ -231,6 +233,33 @@ class ReportHelperTests(unittest.TestCase):
 
 
 class ReportPdfTests(unittest.TestCase):
+    def test_last_double_period_does_not_add_a_column(self):
+        data = _project()
+        block = data.teacher_assignments[0].id
+        entries = [_entry(assignment_id=block, slot=s, period_length=2) for s in (4, 5)]
+        response = GeneratedResponse(success=True, entries=entries, violations=[])
+        pdf = _ReportPDF(data, response)
+        self.assertEqual(pdf.slots, 5)
+        self.assertIn("5 periods/day", pdf._subtitle())
+
+        # An actual outlying slot must still be shown, including in the heading.
+        response.entries.append(_entry(assignment_id=uuid4(), slot=7))
+        pdf = _ReportPDF(data, response)
+        self.assertEqual(pdf.slots, 7)
+        self.assertIn("7 periods/day", pdf._subtitle())
+
+    def test_concurrent_batches_share_a_class_period_but_different_days_do_not(self):
+        entries = [
+            _entry(assignment_id=uuid4(), tag="Batch A"),
+            _entry(assignment_id=uuid4(), tag="Batch B", teacher_name="T2", room_name="R2"),
+            _entry(assignment_id=uuid4(), day=WeekDay.Tue),
+        ]
+        pdf = _ReportPDF(_project(), GeneratedResponse(success=True, entries=entries, violations=[]))
+        pdf.add_page()
+        with patch.object(pdf, "_section_title", wraps=pdf._section_title) as title:
+            pdf.cover_intro()
+        title.assert_called_once_with("C1", "2 periods/week")
+
     def test_build_pdf_produces_report_bytes(self):
         data = _project()
         assignment_id = data.teacher_assignments[0].id

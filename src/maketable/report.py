@@ -285,8 +285,9 @@ class _ReportPDF(FPDF):
             [self.data.project.slots, *self.breaks],
             default=self.data.project.slots,
         )
+        # The solver already emits an entry for each occupied slot of a block.
         for entry in self.response.entries:
-            highest = max(highest, entry.slot + max(1, entry.period_length) - 1)
+            highest = max(highest, entry.slot)
         return max(1, highest)
 
     def _style_for(self, subject_name: str) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
@@ -361,7 +362,7 @@ class _ReportPDF(FPDF):
 
     def _subtitle(self) -> str:
         parts = [
-            f"{len(self.data.project.days)} days × {self.data.project.slots} periods/day",
+            f"{len(self.data.project.days)} days × {self.slots} periods/day",
             f"{len(self.class_names)} classes",
             f"{len({e.teacher_name for e in self.response.entries})} teachers",
             f"{len(self.codes)} subjects",
@@ -426,7 +427,8 @@ class _ReportPDF(FPDF):
 
     def _class_block(self, class_name: str) -> None:
         entries = [e for e in self.response.entries if e.class_name == class_name]
-        periods = len(entries)
+        # Concurrent batches share a period on the class timetable.
+        periods = len({(entry.day, entry.slot) for entry in entries})
         room_name = self._home_room(class_name)
         meta = f"{room_name}  ·  {periods} periods/week" if room_name else f"{periods} periods/week"
 
